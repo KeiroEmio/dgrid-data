@@ -1,0 +1,20 @@
+services:
+  handle-pre-stake-report:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dgrid-data:handle-pre-stake-report
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      HANDLE_PRE_STAKE_REPORT_OUTPUT_DIR: /output
+    volumes:
+      - ..:/output
+    command: npm run staking:handle-pre-stake-report
+    networks:
+      - dgrid-network
+
+networks:
+  dgrid-network:
+    external: true
