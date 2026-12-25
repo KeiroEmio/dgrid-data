@@ -143,6 +143,8 @@ type IndexerStatesResponse = Array<{
 
 数据来源：`DgridStakePool`、`Harvest`、`RestakeRewardCall`、accPerShare 释放逻辑。
 
+复投按 `RestakeRewardCall.day`（目标仓位 ID）统计，不区分普通池和 Boost 来源。`360` 为旧 360 天仓位，`3600` 为新 360 天仓位。总览、趋势和 `accpershareReward/claimInfo/get` 均分开返回三个仓位的原始金额（18 位精度），无数据时为字符串 `"0"`。
+
 推荐前端使用这三个接口：
 
 ```text
@@ -170,6 +172,7 @@ type MiningOverviewResponse = {
   earnedRaw: string;
   restaked180Raw: string;
   restaked360Raw: string;
+  restaked3600Raw: string;
   claimedNetRaw: string;
   rewardFeeRaw: string;
   pendingRaw: string;
@@ -183,11 +186,12 @@ type MiningOverviewResponse = {
 |---|---|
 | earnedRaw | 累计挖矿收益，raw 18 位精度 |
 | restaked180Raw | 累计复投 180 天金额 |
-| restaked360Raw | 累计复投 360 天金额 |
+| restaked360Raw | 累计复投旧 360 天仓位的金额 |
+| restaked3600Raw | 累计复投新 360 天仓位的金额 |
 | claimedNetRaw | 累计领取到账金额 |
 | rewardFeeRaw | 累计 Harvest 手续费 |
-| pendingRaw | 未处理收益 |
-| restakeConversionRate | 收益复投率 |
+| pendingRaw | `earnedRaw - claimedNetRaw - rewardFeeRaw - 三个仓位复投总额` |
+| restakeConversionRate | 三个仓位复投总额除以 `earnedRaw`，收益为零时返回 `"0"` |
 
 ---
 
@@ -219,6 +223,7 @@ type MiningTrendResponse = {
     claimedNetRaw: string;
     restaked180Raw: string;
     restaked360Raw: string;
+    restaked3600Raw: string;
     claimedEvents: number;
     restakeEvents: number;
   }>;
@@ -237,7 +242,7 @@ Query 参数：
 |---|---|---|---|---|
 | wallet | 否 | string | 钱包地址过滤 | `0x...` |
 | action | 否 | string | 流水类型 | `claim` / `restake` |
-| day | 否 | number | 复投周期 | `180` / `360` |
+| day | 否 | number | 复投目标仓位 ID | `180` / `360` / `3600` |
 | limit | 否 | number | 每页数量，默认 50，最大 200 | `20` |
 | offset | 否 | number | 偏移量 | `0` |
 
@@ -584,13 +589,14 @@ Path 参数：
 
 | 参数 | 必填 | 类型 | 说明 | 示例 |
 |---|---|---|---|---|
-| day | 是 | number | 复投周期 | `180` / `360` |
+| day | 是 | number | 复投目标仓位 ID | `180` / `360` / `3600` |
 
 请求示例：
 
 ```bash
 curl https://ai-admin.dgrid.ai/data-api/v1/stakePool/restakeReward/180/sum
 curl https://ai-admin.dgrid.ai/data-api/v1/stakePool/restakeReward/360/sum
+curl https://ai-admin.dgrid.ai/data-api/v1/stakePool/restakeReward/3600/sum
 ```
 
 返回结构：
@@ -598,8 +604,10 @@ curl https://ai-admin.dgrid.ai/data-api/v1/stakePool/restakeReward/360/sum
 ```ts
 type RestakeRewardSumResponse = {
   day: string;
-  amountRaw: string;
-  amountDgai: string;
+  total_amount_raw: string;
+  total_dgai: string;
+  total_events: number;
+  total_users: number;
 };
 ```
 
@@ -650,6 +658,7 @@ type AccPerShareClaimInfoResponse = {
   pendingRaw: string;
   restaked180Raw: string;
   restaked360Raw: string;
+  restaked3600Raw: string;
   restakeConversionRate: string;
 };
 ```

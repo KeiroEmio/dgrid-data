@@ -65,14 +65,16 @@ let StakePoolService = class StakePoolService {
       where lower(reward_token) = lower($1)`, [this.config.dgaiAddress]);
         const restakeResult = await this.database.query(`select
         coalesce(sum(amount) filter (where day = 180), 0)::text as restaked_180_raw,
-        coalesce(sum(amount) filter (where day = 360), 0)::text as restaked_360_raw
+        coalesce(sum(amount) filter (where day = 360), 0)::text as restaked_360_raw,
+        coalesce(sum(amount) filter (where day = 3600), 0)::text as restaked_3600_raw
       from dgai_staking_restake_reward_call_events`);
         const claimedNetRaw = BigInt(result.rows[0]?.claimed_net_raw ?? '0');
         const harvestCount = BigInt(result.rows[0]?.harvest_count ?? 0);
         const rewardFeeRaw = harvestCount * this.config.dgridPoolHarvestFeeRaw;
         const restaked180Raw = BigInt(restakeResult.rows[0]?.restaked_180_raw ?? '0');
         const restaked360Raw = BigInt(restakeResult.rows[0]?.restaked_360_raw ?? '0');
-        const restakedTotalRaw = restaked180Raw + restaked360Raw;
+        const restaked3600Raw = BigInt(restakeResult.rows[0]?.restaked_3600_raw ?? '0');
+        const restakedTotalRaw = restaked180Raw + restaked360Raw + restaked3600Raw;
         const pendingRaw = earnedRaw - claimedNetRaw - rewardFeeRaw - restakedTotalRaw;
         return {
             earnedRaw: earnedRaw.toString(),
@@ -81,6 +83,7 @@ let StakePoolService = class StakePoolService {
             pendingRaw: pendingRaw.toString(),
             restaked180Raw: restaked180Raw.toString(),
             restaked360Raw: restaked360Raw.toString(),
+            restaked3600Raw: restaked3600Raw.toString(),
             restakeConversionRate: earnedRaw === BigInt(0) ? '0' : formatUnits((restakedTotalRaw * UNIT) / earnedRaw, 18)
         };
     }
@@ -408,16 +411,7 @@ let StakePoolService = class StakePoolService {
         };
     }
     async getMiningOverview() {
-        const claimInfo = await this.getAccPerShareRewardClaimInfo();
-        return {
-            earnedRaw: claimInfo.earnedRaw,
-            restaked180Raw: claimInfo.restaked180Raw,
-            restaked360Raw: claimInfo.restaked360Raw,
-            claimedNetRaw: claimInfo.claimedNetRaw,
-            rewardFeeRaw: claimInfo.rewardFeeRaw,
-            pendingRaw: claimInfo.pendingRaw,
-            restakeConversionRate: claimInfo.restakeConversionRate
-        };
+        return this.getAccPerShareRewardClaimInfo();
     }
     async getMiningTrend(query) {
         const days = Math.min(Math.max(Number(query.days ?? '30'), 1), 365);
@@ -446,6 +440,7 @@ let StakePoolService = class StakePoolService {
           date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') as bucket,
           sum(amount) filter (where day = 180) as restaked_180_raw,
           sum(amount) filter (where day = 360) as restaked_360_raw,
+          sum(amount) filter (where day = 3600) as restaked_3600_raw,
           count(*) as restake_events
         from dgai_staking_restake_reward_call_events
         where block_timestamp is not null
@@ -457,6 +452,7 @@ let StakePoolService = class StakePoolService {
         coalesce(harvest_daily.claimed_net_raw, 0)::text as claimed_net_raw,
         coalesce(restake_daily.restaked_180_raw, 0)::text as restaked_180_raw,
         coalesce(restake_daily.restaked_360_raw, 0)::text as restaked_360_raw,
+        coalesce(restake_daily.restaked_3600_raw, 0)::text as restaked_3600_raw,
         coalesce(harvest_daily.claimed_events, 0)::integer as claimed_events,
         coalesce(restake_daily.restake_events, 0)::integer as restake_events
       from buckets
@@ -471,6 +467,7 @@ let StakePoolService = class StakePoolService {
                 claimedNetRaw: row.claimed_net_raw,
                 restaked180Raw: row.restaked_180_raw,
                 restaked360Raw: row.restaked_360_raw,
+                restaked3600Raw: row.restaked_3600_raw,
                 claimedEvents: row.claimed_events,
                 restakeEvents: row.restake_events
             }))
