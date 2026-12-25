@@ -50,7 +50,28 @@ type MiningFlowsQuery = {
 
 type StakingTrendQuery = MiningTrendQuery;
 
-type StakingFlowsQuery = MiningFlowsQuery;
+type StakingFlowsQuery = {
+  wallet?: string;
+  action?: string;
+  day?: string;
+  from?: string;
+  to?: string;
+  source?: string;
+  limit?: string;
+  offset?: string;
+};
+
+const STAKING_FLOW_ACTIONS = ['stake', 'unstake', 'claim', 'restake', 'claimUnstake'] as const;
+const STAKING_FLOW_SOURCES = ['direct', 'miningRestake', 'stakingRestake'] as const;
+
+function parseUtcDate(value: string, name: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    throw new BadRequestException(`${name} must be an ISO-8601 timestamp with timezone`);
+  }
+  const milliseconds = Date.parse(value);
+  if (!Number.isFinite(milliseconds)) throw new BadRequestException(`${name} must be a valid timestamp`);
+  return new Date(milliseconds);
+}
 
 @Injectable()
 export class StakePoolService {
@@ -273,6 +294,12 @@ export class StakePoolService {
       restaked_180_raw: string;
       restaked_360_raw: string;
       restaked_3600_raw: string;
+      direct_stake_raw: string;
+      mining_restake_raw: string;
+      staking_restake_raw: string;
+      direct_stake_events: number;
+      mining_restake_events: number;
+      staking_restake_events: number;
       stake_raw: string;
       unstake_raw: string;
       claim_unstake_raw: string;
@@ -319,6 +346,60 @@ export class StakePoolService {
           and block_timestamp is not null
           and date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') >= date_trunc('day', now() at time zone 'Asia/Shanghai') - (($1::integer - 1) * interval '1 day')
         group by date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai')
+      ), stake_source_events as (
+        select
+          block_timestamp,
+          amount,
+          'direct'::text as source
+        from dgai_staking_stake_events stake
+        where day in (180, 360, 3600)
+          and block_timestamp is not null
+          and date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') >= date_trunc('day', now() at time zone 'Asia/Shanghai') - (($1::integer - 1) * interval '1 day')
+          and not exists (
+            select 1
+            from dgai_staking_restake_reward_call_events mining_restake
+            where mining_restake.transaction_hash = stake.transaction_hash
+              and lower(mining_restake.user_address) = lower(stake.staker)
+              and mining_restake.select_node_id = stake.node_id
+              and mining_restake.day = stake.day
+              and mining_restake.amount = stake.amount
+          )
+          and not exists (
+            select 1
+            from dgai_staking_restake_dgai_events staking_restake
+            where staking_restake.transaction_hash = stake.transaction_hash
+              and lower(staking_restake.user_address) = lower(stake.staker)
+              and staking_restake.target_node_id = stake.node_id
+              and staking_restake.target_day = stake.day
+              and staking_restake.amount = stake.amount
+          )
+
+        union all
+
+        select block_timestamp, amount, 'miningRestake'::text
+        from dgai_staking_restake_reward_call_events
+        where day in (180, 360, 3600)
+          and block_timestamp is not null
+          and date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') >= date_trunc('day', now() at time zone 'Asia/Shanghai') - (($1::integer - 1) * interval '1 day')
+
+        union all
+
+        select block_timestamp, amount, 'stakingRestake'::text
+        from dgai_staking_restake_dgai_events
+        where target_day in (180, 360, 3600)
+          and block_timestamp is not null
+          and date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') >= date_trunc('day', now() at time zone 'Asia/Shanghai') - (($1::integer - 1) * interval '1 day')
+      ), stake_source_daily as (
+        select
+          date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') as bucket,
+          sum(amount) filter (where source = 'direct') as direct_stake_raw,
+          sum(amount) filter (where source = 'miningRestake') as mining_restake_raw,
+          sum(amount) filter (where source = 'stakingRestake') as staking_restake_raw,
+          count(*) filter (where source = 'direct') as direct_stake_events,
+          count(*) filter (where source = 'miningRestake') as mining_restake_events,
+          count(*) filter (where source = 'stakingRestake') as staking_restake_events
+        from stake_source_events
+        group by date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai')
       ), unstake_daily as (
         select
           date_trunc('day', to_timestamp(block_timestamp::double precision) at time zone 'Asia/Shanghai') as bucket,
@@ -345,6 +426,12 @@ export class StakePoolService {
         coalesce(restake_daily.restaked_180_raw, 0)::text as restaked_180_raw,
         coalesce(restake_daily.restaked_360_raw, 0)::text as restaked_360_raw,
         coalesce(restake_daily.restaked_3600_raw, 0)::text as restaked_3600_raw,
+        coalesce(stake_source_daily.direct_stake_raw, 0)::text as direct_stake_raw,
+        coalesce(stake_source_daily.mining_restake_raw, 0)::text as mining_restake_raw,
+        coalesce(stake_source_daily.staking_restake_raw, 0)::text as staking_restake_raw,
+        coalesce(stake_source_daily.direct_stake_events, 0)::integer as direct_stake_events,
+        coalesce(stake_source_daily.mining_restake_events, 0)::integer as mining_restake_events,
+        coalesce(stake_source_daily.staking_restake_events, 0)::integer as staking_restake_events,
         coalesce(stake_daily.stake_raw, 0)::text as stake_raw,
         coalesce(unstake_daily.unstake_raw, 0)::text as unstake_raw,
         coalesce(claim_unstake_daily.claim_unstake_raw, 0)::text as claim_unstake_raw,
@@ -357,6 +444,7 @@ export class StakePoolService {
       left join claim_daily on claim_daily.bucket = buckets.bucket
       left join restake_daily on restake_daily.bucket = buckets.bucket
       left join stake_daily on stake_daily.bucket = buckets.bucket
+      left join stake_source_daily on stake_source_daily.bucket = buckets.bucket
       left join unstake_daily on unstake_daily.bucket = buckets.bucket
       left join claim_unstake_daily on claim_unstake_daily.bucket = buckets.bucket
       order by buckets.bucket asc`,
@@ -372,6 +460,12 @@ export class StakePoolService {
         restaked180Raw: row.restaked_180_raw,
         restaked360Raw: row.restaked_360_raw,
         restaked3600Raw: row.restaked_3600_raw,
+        directStakeRaw: row.direct_stake_raw,
+        miningRestakeRaw: row.mining_restake_raw,
+        stakingRestakeRaw: row.staking_restake_raw,
+        directStakeEvents: row.direct_stake_events,
+        miningRestakeEvents: row.mining_restake_events,
+        stakingRestakeEvents: row.staking_restake_events,
         stakeRaw: row.stake_raw,
         unstakeRaw: row.unstake_raw,
         claimUnstakeRaw: row.claim_unstake_raw,
@@ -389,6 +483,19 @@ export class StakePoolService {
     const offset = Math.max(Number(query.offset ?? '0'), 0);
     const values: unknown[] = [];
     const where: string[] = [];
+
+    if (query.action && !STAKING_FLOW_ACTIONS.includes(query.action as (typeof STAKING_FLOW_ACTIONS)[number])) {
+      throw new BadRequestException(`action must be one of: ${STAKING_FLOW_ACTIONS.join(', ')}`);
+    }
+    if (query.source && !STAKING_FLOW_SOURCES.includes(query.source as (typeof STAKING_FLOW_SOURCES)[number])) {
+      throw new BadRequestException(`source must be one of: ${STAKING_FLOW_SOURCES.join(', ')}`);
+    }
+
+    const from = query.from ? parseUtcDate(query.from, 'from') : undefined;
+    const to = query.to ? parseUtcDate(query.to, 'to') : undefined;
+    if (from && to && from >= to) {
+      throw new BadRequestException('from must be earlier than to');
+    }
 
     if (query.wallet) {
       values.push(query.wallet.toLowerCase());
@@ -408,14 +515,125 @@ export class StakePoolService {
       where.push(`day = $${values.length}::numeric`);
     }
 
-    values.push(limit);
-    const limitIndex = values.length;
-    values.push(offset);
-    const offsetIndex = values.length;
-    const whereSql = where.length > 0 ? `where ${where.join(' and ')}` : '';
+    if (query.source) {
+      values.push(query.source);
+      where.push(`source = $${values.length}`);
+    }
 
-    const result = await this.database.query<{
+    if (from) {
+      values.push(from);
+      where.push(`created_at >= $${values.length}`);
+    }
+
+    if (to) {
+      values.push(to);
+      where.push(`created_at < $${values.length}`);
+    }
+
+    const whereSql = where.length > 0 ? `where ${where.join(' and ')}` : '';
+    const flowCtes = `with flows as (
+      select
+        'stake'::text as action,
+        'direct'::text as source,
+        stake.staker as wallet,
+        stake.node_id,
+        stake.day,
+        stake.amount as amount_raw,
+        stake.transaction_hash,
+        stake.block_number,
+        stake.log_index,
+        to_timestamp(stake.block_timestamp::double precision) as created_at
+      from dgai_staking_stake_events stake
+      where stake.day in (180, 360, 3600)
+        and stake.block_timestamp is not null
+        and not exists (
+          select 1 from dgai_staking_restake_reward_call_events mining_restake
+          where mining_restake.transaction_hash = stake.transaction_hash
+            and lower(mining_restake.user_address) = lower(stake.staker)
+            and mining_restake.select_node_id = stake.node_id
+            and mining_restake.day = stake.day
+            and mining_restake.amount = stake.amount
+        )
+        and not exists (
+          select 1 from dgai_staking_restake_dgai_events staking_restake
+          where staking_restake.transaction_hash = stake.transaction_hash
+            and lower(staking_restake.user_address) = lower(stake.staker)
+            and staking_restake.target_node_id = stake.node_id
+            and staking_restake.target_day = stake.day
+            and staking_restake.amount = stake.amount
+        )
+
+      union all
+
+      select
+        'restake'::text as action,
+        'miningRestake'::text as source,
+        user_address as wallet,
+        select_node_id as node_id,
+        day,
+        amount as amount_raw,
+        transaction_hash,
+        block_number,
+        log_index,
+        to_timestamp(block_timestamp::double precision) as created_at
+      from dgai_staking_restake_reward_call_events
+      where day in (180, 360, 3600) and block_timestamp is not null
+
+      union all
+
+      select
+        'restake'::text as action,
+        'stakingRestake'::text as source,
+        user_address as wallet,
+        target_node_id as node_id,
+        target_day as day,
+        amount as amount_raw,
+        transaction_hash,
+        block_number,
+        log_index,
+        to_timestamp(block_timestamp::double precision) as created_at
+      from dgai_staking_restake_dgai_events
+      where target_day in (180, 360, 3600) and block_timestamp is not null
+
+      union all
+
+      select
+        'unstake'::text, null::text, staker, node_id, day, amount,
+        transaction_hash, block_number, log_index,
+        to_timestamp(block_timestamp::double precision)
+      from dgai_staking_unstake_events
+      where day in (180, 360, 3600) and block_timestamp is not null
+
+      union all
+
+      select
+        'claim'::text, null::text, staker, node_id, day, amount,
+        transaction_hash, block_number, log_index,
+        to_timestamp(block_timestamp::double precision)
+      from dgai_staking_claim_events
+      where day in (180, 360, 3600) and block_timestamp is not null
+
+      union all
+
+      select
+        'claimUnstake'::text, null::text, staker, null::numeric, null::numeric, amount,
+        transaction_hash, block_number, log_index,
+        to_timestamp(block_timestamp::double precision)
+      from dgai_staking_claim_unstake_events
+      where block_timestamp is not null
+    ), filtered as (
+      select * from flows
+      ${whereSql}
+    )`;
+
+    const listValues = [...values, limit, offset];
+    const limitIndex = listValues.length - 1;
+    const offsetIndex = listValues.length;
+
+    const [result, totalResult, summaryResult] = await Promise.all([
+      this.database.query<{
       action: string;
+      source: string | null;
       wallet: string;
       node_id: string | null;
       day: string | null;
@@ -424,81 +642,11 @@ export class StakePoolService {
       block_number: string;
       log_index: number;
       created_at: Date;
-    }>(
-      `with flows as (
-        select
-          'stake'::text as action,
-          staker as wallet,
-          node_id,
-          day,
-          amount as amount_raw,
-          transaction_hash,
-          block_number,
-          log_index,
-          to_timestamp(block_timestamp::double precision) as created_at
-        from dgai_staking_stake_events
-        where day in (180, 360)
-
-        union all
-
-        select
-          'unstake'::text as action,
-          staker as wallet,
-          node_id,
-          day,
-          amount as amount_raw,
-          transaction_hash,
-          block_number,
-          log_index,
-          to_timestamp(block_timestamp::double precision) as created_at
-        from dgai_staking_unstake_events
-        where day in (180, 360)
-
-        union all
-
-        select
-          'claim'::text as action,
-          staker as wallet,
-          node_id,
-          day,
-          amount as amount_raw,
-          transaction_hash,
-          block_number,
-          log_index,
-          to_timestamp(block_timestamp::double precision) as created_at
-        from dgai_staking_claim_events
-        where day in (180, 360)
-
-        union all
-
-        select
-          'restake'::text as action,
-          user_address as wallet,
-          target_node_id as node_id,
-          target_day as day,
-          amount as amount_raw,
-          transaction_hash,
-          block_number,
-          log_index,
-          to_timestamp(block_timestamp::double precision) as created_at
-        from dgai_staking_restake_dgai_events
-
-        union all
-
-        select
-          'claimUnstake'::text as action,
-          staker as wallet,
-          null::numeric as node_id,
-          null::numeric as day,
-          amount as amount_raw,
-          transaction_hash,
-          block_number,
-          log_index,
-          to_timestamp(block_timestamp::double precision) as created_at
-        from dgai_staking_claim_unstake_events
-      )
+      }>(
+        `${flowCtes}
       select
         action,
+        source,
         wallet,
         node_id::text,
         day::text,
@@ -507,18 +655,37 @@ export class StakePoolService {
         block_number::text,
         log_index,
         created_at
-      from flows
-      ${whereSql}
+      from filtered
       order by block_number desc, log_index desc
       limit $${limitIndex} offset $${offsetIndex}`,
-      values
-    );
+        listValues
+      ),
+      this.database.query<{ total: string }>(
+        `${flowCtes} select count(*)::text as total from filtered`,
+        values
+      ),
+      this.database.query<{ action: string; amount_raw: string; count: number }>(
+        `${flowCtes}
+        select action, coalesce(sum(amount_raw), 0)::text as amount_raw, count(*)::integer as count
+        from filtered
+        group by action
+        order by action`,
+        values
+      )
+    ]);
 
     return {
       limit,
       offset,
+      total: Number(totalResult.rows[0]?.total ?? '0'),
+      actionSummaries: summaryResult.rows.map((row) => ({
+        action: row.action,
+        amountRaw: row.amount_raw,
+        count: row.count
+      })),
       items: result.rows.map((row) => ({
         action: row.action,
+        source: row.source,
         wallet: row.wallet,
         nodeId: row.node_id,
         day: row.day,

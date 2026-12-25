@@ -28,6 +28,9 @@ export class StakingController {
   @ApiQuery({ name: 'wallet', required: false })
   @ApiQuery({ name: 'action', required: false, example: 'stake' })
   @ApiQuery({ name: 'day', required: false, example: '180' })
+  @ApiQuery({ name: 'from', required: false, example: '2026-12-01T00:00:00Z' })
+  @ApiQuery({ name: 'to', required: false, example: '2026-12-22T00:00:00Z' })
+  @ApiQuery({ name: 'source', required: false, example: 'miningRestake' })
   @ApiQuery({ name: 'limit', required: false, example: '50' })
   @ApiQuery({ name: 'offset', required: false, example: '0' })
   @Get('flows')
@@ -35,9 +38,12 @@ export class StakingController {
     @Query('wallet') wallet?: string,
     @Query('action') action?: string,
     @Query('day') day?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('source') source?: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string
   ) {
-    return this.stakePoolService.getStakingFlows({ wallet, action, day, limit, offset });
+    return this.stakePoolService.getStakingFlows({ wallet, action, day, from, to, source, limit, offset });
   }
 }

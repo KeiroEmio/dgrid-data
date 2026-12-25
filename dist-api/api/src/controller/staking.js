@@ -24,8 +24,8 @@ let StakingController = class StakingController {
     getStakingTrend(days, interval) {
         return this.stakePoolService.getStakingTrend({ days, interval });
     }
-    getStakingFlows(wallet, action, day, limit, offset) {
-        return this.stakePoolService.getStakingFlows({ wallet, action, day, limit, offset });
+    getStakingFlows(wallet, action, day, from, to, source, limit, offset) {
+        return this.stakePoolService.getStakingFlows({ wallet, action, day, from, to, source, limit, offset });
     }
 };
 __decorate([
@@ -51,16 +51,22 @@ __decorate([
     ApiQuery({ name: 'wallet', required: false }),
     ApiQuery({ name: 'action', required: false, example: 'stake' }),
     ApiQuery({ name: 'day', required: false, example: '180' }),
+    ApiQuery({ name: 'from', required: false, example: '2026-12-01T00:00:00Z' }),
+    ApiQuery({ name: 'to', required: false, example: '2026-12-22T00:00:00Z' }),
+    ApiQuery({ name: 'source', required: false, example: 'miningRestake' }),
     ApiQuery({ name: 'limit', required: false, example: '50' }),
     ApiQuery({ name: 'offset', required: false, example: '0' }),
     Get('flows'),
     __param(0, Query('wallet')),
     __param(1, Query('action')),
     __param(2, Query('day')),
-    __param(3, Query('limit')),
-    __param(4, Query('offset')),
+    __param(3, Query('from')),
+    __param(4, Query('to')),
+    __param(5, Query('source')),
+    __param(6, Query('limit')),
+    __param(7, Query('offset')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String, String, String, String, String]),
+    __metadata("design:paramtypes", [String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], StakingController.prototype, "getStakingFlows", null);
 StakingController = __decorate([

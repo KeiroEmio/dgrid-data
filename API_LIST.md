@@ -348,6 +348,10 @@ type StakingOverviewResponse = {
 
 `restaked180Raw`、`restaked360Raw`、`restaked3600Raw` 分别按复投目标仓位 `target_day=180/360/3600` 统计，互不合并。`3600` 是新仓位标识，实际锁定期为 360 天；无复投数据时返回字符串 `"0"`。`claimedNetRaw`、`stakeRaw`、`unstakeRaw` 及对应事件数包含 `180/360/3600` 三种仓位。
 
+本金来源新增统计字段：`directStakeRaw` 是用户直接质押金额，`miningRestakeRaw` 是挖矿收益复投金额，`stakingRestakeRaw` 是质押收益复投金额。三类金额对应事件数分别为 `directStakeEvents`、`miningRestakeEvents`、`stakingRestakeEvents`。三类来源合计与 `stakeRaw` 同口径。合约复投会同时产生复投标记事件和 `Stake` 事件；统计时按同一交易中的用户、目标节点、仓位 ID、金额关联，复投金额只按标记事件记一次，匹配到标记的 `Stake` 不归入直接质押。
+
+兼容字段 `restakeEvents` 仍表示质押收益复投（`RestakeDGAI`）事件数；新加的 `miningRestakeEvents`、`stakingRestakeEvents` 分别对应挖矿收益复投和质押收益复投的本金来源统计。
+
 Query 参数：
 
 | 参数 | 必填 | 类型 | 说明 | 默认值 | 示例 |
@@ -374,11 +378,17 @@ type StakingTrendResponse = {
     restaked360Raw: string;
     restaked3600Raw: string;
     stakeRaw: string;
+    directStakeRaw: string;
+    miningRestakeRaw: string;
+    stakingRestakeRaw: string;
     unstakeRaw: string;
     claimUnstakeRaw: string;
     claimEvents: number;
     restakeEvents: number;
     stakeEvents: number;
+    directStakeEvents: number;
+    miningRestakeEvents: number;
+    stakingRestakeEvents: number;
     unstakeEvents: number;
     claimUnstakeEvents: number;
   }>;
@@ -397,9 +407,16 @@ Query 参数：
 |---|---|---|---|---|
 | wallet | 否 | string | 钱包地址过滤 | `0x...` |
 | action | 否 | string | 流水类型 | `stake` / `unstake` / `claim` / `restake` / `claimUnstake` |
-| day | 否 | number | 质押周期 | `180` / `360` |
+| day | 否 | number | 质押目标仓位 ID | `180` / `360` / `3600` |
+| from | 否 | string | 开始时间，ISO-8601 且带时区；包含该时刻 | `2026-12-01T00:00:00Z` |
+| to | 否 | string | 结束时间，ISO-8601 且带时区；不包含该时刻 | `2026-12-22T00:00:00Z` |
+| source | 否 | string | 本金新增来源；仅匹配 stake/restake 流水 | `direct` / `miningRestake` / `stakingRestake` |
 | limit | 否 | number | 每页数量，默认 50，最大 200 | `20` |
 | offset | 否 | number | 偏移量 | `0` |
+
+时间范围按 UTC 时间戳过滤，`from` 包含、`to` 不包含；省略两个参数时为全部时间。`total` 和 `actionSummaries` 在全部筛选条件应用后、分页前计算。每个 `actionSummaries` 项包含该动作的总 `amountRaw` 和 `count`，金额是 18 位精度原始整数；当前页大小不会改变它们。
+
+来源取值为 `direct`（用户直接质押）、`miningRestake`（挖矿收益复投）、`stakingRestake`（质押收益复投）。`source` 只会命中本金新增流水：直接质押的 action 是 `stake`，两种复投 action 是 `restake`；其他 action 的 `source` 返回 `null`。所有来源筛选都与钱包、动作、仓位及时间筛选共同生效。仓位 `360` 是旧 360 天方案，`3600` 是新 360 天方案。
 
 请求示例：
 
@@ -407,6 +424,7 @@ Query 参数：
 curl "https://ai-admin.dgrid.ai/data-api/v1/staking/flows?limit=20&offset=0"
 curl "https://ai-admin.dgrid.ai/data-api/v1/staking/flows?action=stake&day=180&limit=20&offset=0"
 curl "https://ai-admin.dgrid.ai/data-api/v1/staking/flows?action=restake&day=360&limit=20&offset=0"
+curl "https://ai-admin.dgrid.ai/data-api/v1/staking/flows?from=2026-12-01T00%3A00%3A00Z&to=2026-12-22T00%3A00%3A00Z&source=miningRestake&day=3600&limit=20&offset=0"
 curl "https://ai-admin.dgrid.ai/data-api/v1/staking/flows?wallet=0x0000000000000000000000000000000000000000&limit=20&offset=0"
 ```
 
@@ -416,8 +434,15 @@ curl "https://ai-admin.dgrid.ai/data-api/v1/staking/flows?wallet=0x0000000000000
 type StakingFlowsResponse = {
   limit: number;
   offset: number;
+  total: number;
+  actionSummaries: Array<{
+    action: 'stake' | 'unstake' | 'claim' | 'restake' | 'claimUnstake';
+    amountRaw: string;
+    count: number;
+  }>;
   items: Array<{
     action: 'stake' | 'unstake' | 'claim' | 'restake' | 'claimUnstake';
+    source: 'direct' | 'miningRestake' | 'stakingRestake' | null;
     wallet: string;
     day: string | null;
     amountRaw: string;
@@ -428,6 +453,8 @@ type StakingFlowsResponse = {
   }>;
 };
 ```
+
+`total` 和 `actionSummaries` 都在应用全部筛选条件后、分页前计算。`amountRaw` 为 18 位精度整数。`from`/`to` 使用 `[from, to)` 时间范围；省略时不限制时间。无 `source` 的非本金流水返回 `source: null`。`stake` action 只列直接质押；两类复投统一列为 `restake`，由 `source` 区分。这样每笔新增本金只出现一次。`day` 支持 `180`、旧 360 天仓位 `360` 和新 360 天仓位 `3600`。
 
 ---
 
